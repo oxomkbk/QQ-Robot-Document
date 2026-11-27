@@ -5,9 +5,9 @@
 > **来源**：https://bot.q.qq.com/wiki/develop/api-v2/
 > **交流群**：https://qm.qq.com/q/f7AF4aVyKW
 >
-> **生成日期**：2026-09-29
+> **生成日期**：2026-11-27
 >
-> **收录页面数**：130 个完整 API 文档页面
+> **收录页面数**：132 个完整 API 文档页面
 
 ---
 
@@ -45,6 +45,7 @@
       - 频道消息事件
     - **消息类型**
       - 消息类型
+      - 素材管理
       - Markdown 消息
       - **富媒体**
         - 富媒体消息概述
@@ -63,6 +64,7 @@
   - **机器人**
     - 获取机器人详情
     - 获取机器人频道列表
+    - 获取用户基本信息
     - 生成分享链接
     - **自定义菜单与指令面板**
       - 查询全局自定义菜单
@@ -766,6 +768,10 @@ DIRECT_MESSAGE (1 << 12)
   - DIRECT_MESSAGE_CREATE   // 当收到用户发给机器人的私信消息时
   - DIRECT_MESSAGE_DELETE   // 删除（撤回）消息事件
 
+GROUP_MEMBER_EVENT (1 << 24)
+  - GROUP_MEMBER_ADD       // 当群成员加入时
+  - GROUP_MEMBER_REMOVE    // 当群成员退出或被移出群聊时
+
 GROUP_AND_C2C_EVENT (1 << 25)
   - C2C_MESSAGE_CREATE      // 用户单聊发消息给机器人时候
   - FRIEND_ADD              // 用户添加使用机器人
@@ -1150,8 +1156,11 @@ shard_id = (guild_id >> 22) % num_shards
 | 0 | 文本 | `content` | ✅ | ✅ |
 | 2 | Markdown | `markdown` | ✅ | - |
 | 7 | 富媒体 | `media`（需先上传文件获取 `file_info`） | ✅ | ✅ |
+| 8 | 图文卡片 | `card`（`type=tuwen`） | ✅ | - |
 
 除上述之外，响应中还可能收到图片、视频、语音、表情、卡片等类型，详见 [消息类型](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/type/overview.html)。
+
+> 图文卡片（`msg_type=8`）自 2026-10-28 起支持在群聊、单聊场景发送，`card.content` 需包含 `title`、`description`、`url`、`pic_url`，详见各发送接口的 `MessageCard` 结构。
 
 ## 富媒体消息
 
@@ -1172,8 +1181,10 @@ shard_id = (guild_id >> 22) % num_shards
 | 场景 | 有效期 | 每条消息可回复次数 |
 | --- | --- | --- |
 | 单聊 | 60 分钟 | 4 次 |
-| 群聊 | 5 分钟 | 5 次 |
+| 群聊 | 60 分钟 | 5 次（机器人开发者（机器人账号的管理员）为该群群主或管理员时为 50 次） |
 | 频道 | 5 分钟 | - |
+
+群消息支持通过单聊私聊回复：使用群消息的 `msg_id` 调用 [发送单聊消息](https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_messages.post.html) 接口，可私聊回复该群消息的发送者，要求该用户与机器人为好友关系。有效期与回复次数按群聊规则计算，且与群内回复共用同一个 `msg_id` 的次数上限。
 
 ### 主动消息
 
@@ -1238,6 +1249,9 @@ shard_id = (guild_id >> 22) % num_shards
 向指定用户发送私聊消息。
 
 - 被动消息有效时间 **60 分钟**，每个消息最多回复 **4 次**
+- 群消息私聊回复：`msg_id` 可传群消息的 ID，私聊回复该群消息的发送者
+  - 要求该用户与机器人为好友关系，且 `user_openid` 必须是该群消息的发送者
+  - 有效时间与回复次数按群消息规则计算（60 分钟、5 次；机器人开发者（机器人账号的管理员）为该群群主或管理员时为 50 次），且与群内回复共用同一个 `msg_id` 的次数上限
 - 主动消息频控规则:
   - Bot 维度（发送方）：企业认证/个人身份证认证 **10/qps**；未认证 **5/qps** 且 **30/qpm**
   - 单关系维度（接收方）：**20/qpm**，每个好友 1 天最多接收 **1000** 条
@@ -1263,16 +1277,17 @@ shard_id = (guild_id >> 22) % num_shards
 
 | 名称 | 类型 | 必填 | 描述 |
 | --- | --- | --- | --- |
-| msg_type | integer | 否 | 消息类型。决定哪个内容字段生效: 0=纯文本(content) 2=Markdown(markdown) 6=输入中状态（input_notify) 7=富媒体(media) |
+| msg_type | integer | 否 | 消息类型。决定哪个内容字段生效: 0=纯文本(content) 2=Markdown(markdown) 6=输入中状态（input_notify) 7=富媒体(media) 8=图文卡片(card) |
 | content | string | 否 | 文本内容。msg_type=0 时为全文 注意: 传了 markdown 后此字段必须为空 |
 | markdown | [MessageMarkdown](#schema-messagemarkdown) | 否 | Markdown 消息。msg_type=2 时必填 注意: 填写此字段后 content/ark 必须全为空 |
 | keyboard | [Keyboard](#schema-keyboard) | 否 | 内嵌键盘。短形式只传 id，长形式传 content.rows |
-| msg_id | string | 否 | 被动回复的消息 ID。从 C2C_MESSAGE_CREATE 等事件的 d.id 获取，5 分钟内有效 |
+| msg_id | string | 否 | 被动回复的消息 ID。从 C2C_MESSAGE_CREATE 等事件的 d.id 获取，5 分钟内有效。也可传 GROUP_AT_MESSAGE_CREATE、GROUP_MESSAGE_CREATE 事件的 d.id，私聊回复该群消息的发送者，要求为好友关系，有效时间与次数按群消息规则计算 |
 | event_id | string | 否 | 被动回复的事件 ID。从事件最外层的id获取。与 msg_id 二选一，支持事件："INTERACTION_CREATE"、"C2C_MSG_RECEIVE"、"FRIEND_ADD" |
 | msg_seq | integer | 否 | 回复消息的序号，与 msg_id 联合使用，避免相同消息 id 回复重复发送，不填默认是 1。相同的 msg_id + msg_seq 重复发送会失败。 |
 | media | [MediaInfo](#schema-mediainfo) | 否 | 富媒体消息。msg_type=7 时填写，file_info 来自 /v2/users/{user_openid}/files |
 | message_reference | [MessageReference](#schema-messagereference) | 否 | 引用回复。填写后以引用形式展示，关联上下文 |
 | is_wakeup | boolean | 否 | 指明发送消息为互动召回消息，与 msg_id，event_id 互斥使用 |
+| card | [MessageCard](#schema-messagecard) | 否 | 图文卡片消息。msg_type=8 时必填 |
 | input_notify | [InputNotify](#schema-inputnotify) | 否 | 输入中状态，msg_type=6时使用 |
 
 **MessageMarkdown**
@@ -1362,6 +1377,13 @@ shard_id = (guild_id >> 22) % num_shards
 | --- | --- | --- | --- |
 | message_id | string | 否 | 被引用消息 ID，例如REFIDX_xxxxxx - 非机器人发的消息，从消息事件的`MessageScene`的`ext`数组，`msg_idx`字段中获取 - 机器人自己发的消息，从发消息请求响应`ext_info.ref_idx`获取 |
 
+**MessageCard**
+
+| 名称 | 类型 | 必填 | 描述 |
+| --- | --- | --- | --- |
+| type | string | 否 | 卡片类型：`tuwen`：图文卡片 |
+| content | object | 否 | 卡片消息中上传的元素。当 `type=tuwen` 时必须包括：`title`（1-50 字符）、`description`（1-200 字符）、`url`（必须为 https，链接长度 ≤ 1024 字符）、`pic_url`（必须为 https，链接长度 ≤ 1024 字符） |
+
 **InputNotify**
 
 | 名称 | 类型 | 必填 | 描述 |
@@ -1423,6 +1445,26 @@ POST /v2/users/A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4/messages
   "msg_type": 7,
   "media": {
     "file_info": "AE86C5D3F0E14B238C656C0F6DD1D0479C"
+  },
+  "msg_id": "ROBOT1.0_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "msg_seq": 1
+}
+```
+
+**图文卡片消息 (msg_type=8)**
+
+```text
+POST /v2/users/A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4/messages
+{
+  "msg_type": 8,
+  "card": {
+    "type": "tuwen",
+    "content": {
+      "title": "今日天气预报",
+      "description": "深圳 多云转晴 24°C~32°C，紫外线强，注意防晒",
+      "url": "https://xxx",
+      "pic_url": "https://xx.png"
+    }
   },
   "msg_id": "ROBOT1.0_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
   "msg_seq": 1
@@ -1732,7 +1774,7 @@ DELETE /v2/users/A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4/messages/0123456789ABCDEF01234
 | 名称 | 类型 | 描述 |
 | --- | --- | --- |
 | id | string | 消息 ID，可用于被动回复和撤回 |
-| author | [User](#schema-user) | 发送者（user_openid 有值） |
+| author | [C2CUser](#schema-c2cuser) | 发送者（user_openid 有值） |
 | content | string | 消息文本内容 |
 | timestamp | string | 消息发送时间，RFC3339 格式 |
 | message_type | integer | 消息内容类型: 0=普通文本, 3=结构化卡片, 101=并行消息, 102=聊天记录, 103=引用消息 |
@@ -1741,18 +1783,16 @@ DELETE /v2/users/A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4/messages/0123456789ABCDEF01234
 | ark_data | [ARKData](#schema-arkdata) | 结构化卡片消息数据（message_type=3 时有值） |
 | msg_elements | [][MsgElement](#schema-msgelement) | 消息元素列表（message_type=103 引用消息时包含被引用内容） |
 
-**User**
+**C2CUser**
 
 | 名称 | 类型 | 描述 |
 | --- | --- | --- |
 | id | string | 用户唯一标识（OpenID 格式） |
 | username | string | 用户昵称 |
+| avatar | string | 用户头像 URL |
 | bot | boolean | 是否为机器人 |
-| union_openid | string | 跨应用统一用户 OpenID（可能为空） |
-| union_user_account | string | 跨应用统一用户账号（可能为空） |
-| user_openid | string | 用户 OpenID（单聊场景使用） |
-| member_openid | string | 群成员 OpenID（群聊场景使用） |
-| member_role | string | 群内角色。member=普通成员, admin=管理员, owner=群主 |
+| union_openid | string | 跨应用关联用户 openid，当绑定了 3 方应用时有效 |
+| user_openid | string | 用户 OpenID |
 
 **MessageScene**
 
@@ -1788,7 +1828,6 @@ DELETE /v2/users/A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4/messages/0123456789ABCDEF01234
 | 名称 | 类型 | 描述 |
 | --- | --- | --- |
 | msg_idx | string | 消息元素在列表中的引用消息索引 |
-| author | [User](#schema-user) | 该元素对应的消息发送者 |
 | message_type | integer | 消息内容类型: 0=普通文本, 3=结构化卡片, 101=并行消息, 102=聊天记录, 103=引用消息 |
 | content | string | 消息正文内容 |
 | attachments | [][MessageAttachment](#schema-messageattachment) | 该元素携带的附件 |
@@ -1899,7 +1938,8 @@ DELETE /v2/users/A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4/messages/0123456789ABCDEF01234
 向指定群发送消息。支持文本/Markdown/富媒体等类型，可附带内嵌键盘。
 注意: 群消息不支持流式参数
 
-- 被动消息有效时间 **5 分钟**，每个消息最多回复 **5 次**
+- 被动消息有效时间 **60 分钟**，每个消息最多回复 **5 次**；机器人开发者（机器人账号的管理员）为该群群主或管理员时，每个消息最多回复 **50 次**
+- 群消息支持通过单聊私聊回复：使用群消息的 `msg_id` 调用发送单聊消息接口，可私聊回复该群消息的发送者，要求该用户与机器人为好友关系。有效时间按群消息计算，回复次数与群内回复共用同一个 `msg_id` 的上限
 - 主动消息频控规则
   - Bot 维度（发送方）：企业认证/个人身份证认证 **60/qpm**；未认证 **30/qpm**
   - 单关系维度（接收方）：**20/qpm**，每个群 1 天最多接收 **1000** 条
@@ -1924,15 +1964,16 @@ DELETE /v2/users/A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4/messages/0123456789ABCDEF01234
 
 | 名称 | 类型 | 必填 | 描述 |
 | --- | --- | --- | --- |
-| msg_type | integer | 否 | 消息类型。决定哪个内容字段生效: 0=纯文本(content) 2=Markdown(markdown) 7=富媒体(media) |
+| msg_type | integer | 否 | 消息类型。决定哪个内容字段生效: 0=纯文本(content) 2=Markdown(markdown) 7=富媒体(media) 8=图文卡片(card) |
 | content | string | 否 | 文本内容。msg_type=0 时为全文 注意: 传了 markdown 后此字段必须为空 |
 | markdown | [MessageMarkdown](#schema-messagemarkdown) | 否 | Markdown 消息。msg_type=2 时必填 注意: 填写此字段后 content/ark 必须全为空 |
 | keyboard | [Keyboard](#schema-keyboard) | 否 | 内嵌键盘。短形式只传 id，长形式传 content.rows |
-| msg_id | string | 否 | 被动回复的消息 ID。从 GROUP_AT_MESSAGE_CREATE 等事件的 d.id 获取，5 分钟内有效 |
+| msg_id | string | 否 | 被动回复的消息 ID。从 GROUP_AT_MESSAGE_CREATE 等事件的 d.id 获取，60 分钟内有效。该 msg_id 也可用于发送单聊消息接口，私聊回复该群消息的发送者（需为好友关系） |
 | event_id | string | 否 | 被动回复的事件 ID。从事件最外层的id获取。与 msg_id 二选一，支持事件："INTERACTION_CREATE"、"GROUP_ADD_ROBOT"、"GROUP_MSG_RECEIVE" |
 | msg_seq | integer | 否 | 回复消息的序号，与 msg_id 联合使用，避免相同消息 id 回复重复发送，不填默认是 1。相同的 msg_id + msg_seq 重复发送会失败。 |
 | media | [MediaInfo](#schema-mediainfo) | 否 | 富媒体消息。msg_type=7 时填写，file_info 来自 /v2/groups/{group_openid}/files |
 | message_reference | [MessageReference](#schema-messagereference) | 否 | 引用回复。填写后以引用形式展示，关联上下文 |
+| card | [MessageCard](#schema-messagecard) | 否 | 图文卡片消息。msg_type=8 时必填 |
 
 **MessageMarkdown**
 
@@ -2021,6 +2062,13 @@ DELETE /v2/users/A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4/messages/0123456789ABCDEF01234
 | --- | --- | --- | --- |
 | message_id | string | 否 | 被引用消息 ID，例如REFIDX_xxxxxx - 非机器人发的消息，从消息事件的`MessageScene`的`ext`数组，`msg_idx`字段中获取 - 机器人自己发的消息，从发消息请求响应`ext_info.ref_idx`获取 |
 
+**MessageCard**
+
+| 名称 | 类型 | 必填 | 描述 |
+| --- | --- | --- | --- |
+| type | string | 否 | 卡片类型：`tuwen`：图文卡片 |
+| content | object | 否 | 卡片消息中上传的元素。当 `type=tuwen` 时必须包括：`title`（1-50 字符）、`description`（1-200 字符）、`url`（必须为 https，链接长度 ≤ 1024 字符）、`pic_url`（必须为 https，链接长度 ≤ 1024 字符） |
+
 ### 请求示例
 
 **文本消息 (msg_type=0)**
@@ -2084,6 +2132,29 @@ POST /v2/groups/B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5/messages
   "msg_seq": 2,
   "media": {
     "file_info": "AE86C5D3F0E14B238C656C0F6DD1D0479C"
+  },
+  "message_reference": {
+    "message_id": "ROBOT1.0_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+  }
+}
+```
+
+**图文卡片消息 (msg_type=8)**
+
+```text
+POST /v2/groups/B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5/messages
+{
+  "msg_type": 8,
+  "msg_id": "ROBOT1.0_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "msg_seq": 2,
+  "card": {
+    "type": "tuwen",
+    "content": {
+      "title": "iPhone 17 Pro 正式发布",
+      "description": "全新 A20 芯片 / 钛金属机身 / 支持卫星通信",
+      "url": "https://news.qq.com/rain/a/20261014A05XYZ00",
+      "pic_url": "https://inews.gtimg.com/newsapp_bt/0/xxx/1000.jpg"
+    }
   },
   "message_reference": {
     "message_id": "ROBOT1.0_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
@@ -2244,29 +2315,43 @@ DELETE /v2/groups/B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5/messages/0123456789ABCDEF0123
 | 名称 | 类型 | 描述 |
 | --- | --- | --- |
 | id | string | 消息 ID，可用于被动回复和撤回 |
-| author | [User](#schema-user) | 发送者 |
-| content | string | 消息文本内容（已去除@机器人的前缀） |
+| author | [GroupUser](#schema-groupuser) | 发送者 |
+| content | string | 消息文本内容。消息中 @ 某成员时，会替换为 `<@ + 该成员的 member_openid + >`（如 `<@7A3B9C1D5E2F4A6B8C0D1E3F5A7B9C2D>`）；消息中 @全体成员时，会替换为 `<@all>`。被 @ 的成员列表见 mentions 字段 |
 | group_openid | string | 群 OpenID |
 | timestamp | string | 消息发送时间，RFC3339 格式 |
 | message_type | integer | 消息内容类型 |
 | message_scene | [MessageScene](#schema-messagescene) | 消息场景上下文 |
 | attachments | [][MessageAttachment](#schema-messageattachment) | 消息附件 |
-| mentions | [][User](#schema-user) | 消息中@的用户列表 |
+| mentions | [][GroupMentionsUser](#schema-groupmentionsuser) | 消息中@的用户列表 |
 | ark_data | [ARKData](#schema-arkdata) | 结构化卡片消息数据 |
 | msg_elements | [][MsgElement](#schema-msgelement) | 消息元素列表 |
+| union_group_openid | string | 跨应用关联群 openid，当绑定了 3 方应用时有效 |
 
-**User**
+**GroupUser**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| id | string | 用户唯一标识（OpenID 格式） |
+| username | string | 用户昵称 |
+| avatar | string | 用户头像 URL |
+| bot | boolean | 是否为机器人 |
+| union_openid | string | 跨应用关联用户 openid，当绑定了 3 方应用时有效 |
+| member_openid | string | 群成员 OpenID |
+| member_role | string | 群内角色。member=普通成员, admin=管理员, owner=群主 |
+| member_nickname | string | 群场景：用户在群内的昵称 |
+
+**GroupMentionsUser**
 
 | 名称 | 类型 | 描述 |
 | --- | --- | --- |
 | id | string | 用户唯一标识（OpenID 格式） |
 | username | string | 用户昵称 |
 | bot | boolean | 是否为机器人 |
-| union_openid | string | 跨应用统一用户 OpenID（可能为空） |
-| union_user_account | string | 跨应用统一用户账号（可能为空） |
-| user_openid | string | 用户 OpenID（单聊场景使用） |
 | member_openid | string | 群成员 OpenID（群聊场景使用） |
 | member_role | string | 群内角色。member=普通成员, admin=管理员, owner=群主 |
+| is_you | boolean | 是否是@的当前bot |
+| scope | string | all：@全体成员，single：指定@对象 |
+| member_nickname | string | 用户在群内的昵称 |
 
 **MessageScene**
 
@@ -2302,7 +2387,6 @@ DELETE /v2/groups/B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5/messages/0123456789ABCDEF0123
 | 名称 | 类型 | 描述 |
 | --- | --- | --- |
 | msg_idx | string | 消息元素在列表中的引用消息索引 |
-| author | [User](#schema-user) | 该元素对应的消息发送者 |
 | message_type | integer | 消息内容类型: 0=普通文本, 3=结构化卡片, 101=并行消息, 102=聊天记录, 103=引用消息 |
 | content | string | 消息正文内容 |
 | attachments | [][MessageAttachment](#schema-messageattachment) | 该元素携带的附件 |
@@ -2427,29 +2511,43 @@ content 字段已自动去除@机器人的前缀。
 | 名称 | 类型 | 描述 |
 | --- | --- | --- |
 | id | string | 消息 ID，可用于被动回复和撤回 |
-| author | [User](#schema-user) | 发送者（member_openid 有值） |
+| author | [GroupUser](#schema-groupuser) | 发送者（member_openid 有值） |
 | content | string | 消息文本内容（已去除@机器人的前缀） |
 | group_openid | string | 群 OpenID |
 | timestamp | string | 消息发送时间，RFC3339 格式 |
 | message_type | integer | 消息内容类型（同 C2C_MESSAGE_CREATE） |
 | message_scene | [MessageScene](#schema-messagescene) | 消息场景上下文 |
 | attachments | [][MessageAttachment](#schema-messageattachment) | 消息附件 |
-| mentions | [][User](#schema-user) | 消息中@的用户列表（不含@机器人自身） |
+| mentions | [][GroupMentionsUser](#schema-groupmentionsuser) | 消息中@的用户列表（不含@机器人自身） |
 | ark_data | [ARKData](#schema-arkdata) | 结构化卡片消息数据 |
 | msg_elements | [][MsgElement](#schema-msgelement) | 消息元素列表 |
+| union_group_openid | string | 跨应用关联群 openid，当绑定了 3 方应用时有效 |
 
-**User**
+**GroupUser**
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| id | string | 用户唯一标识（OpenID 格式） |
+| username | string | 用户昵称 |
+| avatar | string | 用户头像 URL |
+| bot | boolean | 是否为机器人 |
+| union_openid | string | 跨应用关联用户 openid，当绑定了 3 方应用时有效 |
+| member_openid | string | 群成员 OpenID |
+| member_role | string | 群内角色。member=普通成员, admin=管理员, owner=群主 |
+| member_nickname | string | 群场景：用户在群内的昵称 |
+
+**GroupMentionsUser**
 
 | 名称 | 类型 | 描述 |
 | --- | --- | --- |
 | id | string | 用户唯一标识（OpenID 格式） |
 | username | string | 用户昵称 |
 | bot | boolean | 是否为机器人 |
-| union_openid | string | 跨应用统一用户 OpenID（可能为空） |
-| union_user_account | string | 跨应用统一用户账号（可能为空） |
-| user_openid | string | 用户 OpenID（单聊场景使用） |
 | member_openid | string | 群成员 OpenID（群聊场景使用） |
 | member_role | string | 群内角色。member=普通成员, admin=管理员, owner=群主 |
+| is_you | boolean | 是否是@的当前bot |
+| scope | string | all：@全体成员，single：指定@对象 |
+| member_nickname | string | 用户在群内的昵称 |
 
 **MessageScene**
 
@@ -2485,7 +2583,6 @@ content 字段已自动去除@机器人的前缀。
 | 名称 | 类型 | 描述 |
 | --- | --- | --- |
 | msg_idx | string | 消息元素在列表中的引用消息索引 |
-| author | [User](#schema-user) | 该元素对应的消息发送者 |
 | message_type | integer | 消息内容类型: 0=普通文本, 3=结构化卡片, 101=并行消息, 102=聊天记录, 103=引用消息 |
 | content | string | 消息正文内容 |
 | attachments | [][MessageAttachment](#schema-messageattachment) | 该元素携带的附件 |
@@ -3357,6 +3454,7 @@ GET /channels/1013531/messages/08c095b7ba8ed4abd7e00110cbd83f3841489aa2bd9006/re
 | 0 | 文本 | `content` | 纯文本消息 |
 | 2 | Markdown | `markdown` | 支持 Markdown 语法，详见 [Markdown 消息](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/type/markdown.html) |
 | 7 | 富媒体 | `media` | 图片/视频/语音/文件，需先上传获取 `file_info` |
+| 8 | 图文卡片 | `card` | 图文卡片消息（`type=tuwen`），内容需包含 `title`/`description`/`url`/`pic_url`，自 2026-10-28 起支持 |
 
 ## 接收：message_type
 
@@ -3381,15 +3479,256 @@ GET /channels/1013531/messages/08c095b7ba8ed4abd7e00110cbd83f3841489aa2bd9006/re
 | **语音** | 收发 ✅ | 收发 ✅ | 收发 ✅ |
 | **文件** | 收发 ✅ | 收发 ✅ | ❌ |
 | **结构化卡片** | 发 ❌ / 收 ✅ | 发 ❌ / 收 ✅ | 发 ❌ / 收 ❌ |
+| **图文卡片** | 发 ✅ / 收 ❌ | 发 ✅ / 收 ❌ | ❌ |
 | **Embed** | ❌ | ❌ | 发 ✅ / 收 ❌ |
 | **表情表态** | ❌ | ❌ | 收发 ✅ |
 | **引用消息** | 收 ✅ | 收 ✅ | 收 ✅ |
 
-> - 发送侧只有 msg_type=0/2/3/7 四种（见上方表格）
+> - 发送侧支持 msg_type=0/2/7/8 四种（见上方表格；图文卡片自 2026-10-28 起支持）
 > - 富媒体上传流程见 [富媒体使用说明](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/rich-media.html)
 > - 表情表态仅频道支持，详见 [表情表态](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/emoji.html)
 
 > 📖 原文链接：<https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/type/overview.html>
+
+---
+
+# 素材管理
+
+开发者可将 Markdown 消息所需的图片预先上传到平台，获得 `qqbot-media://` 引用后写入 Markdown 消息，无需依赖网络资源。图片在有效期内可反复引用，发送时由平台自动转存。
+
+## 使用流程
+
+1. `POST /v2/media-images/prepare` 申请上传，获得预签名 URL
+2. `PUT <presigned_url>` 使用返回的预签名 URL 直传图片二进制
+3. `POST /v2/media-images/complete` 完成上传，获得图片引用与 `image_id`
+4. 在 Markdown 中引用：`![说明 #宽px #高px](qqbot-media://image/v1/<token>)`
+
+## 限制说明
+
+| 项目 | 限制 |
+| --- | --- |
+| 单张图片大小 | 不超过 10MB |
+| 支持格式 | png / jpeg / gif / webp |
+| 文件名与 Content-Type | 扩展名需与 Content-Type 一致 |
+| 单机器人数量上限 | 100 张（可通过删除接口释放） |
+| 图片有效期 | 滑动过期：自最后一次被消息引用起 90 天内未使用则失效 |
+| 上传任务有效期 | 4 小时（prepare 返回的 upload_id 超过 4 小时失效，需重新申请） |
+| 预签名 URL 有效期 | 以 prepare 响应的 expires_in 为准 |
+
+## 申请图片上传
+
+### 基础信息
+
+| 字段 | 值 |
+| --- | --- |
+| HTTP URL | /v2/media-images/prepare |
+| HTTP Method | POST |
+
+### 请求参数
+
+| 属性 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| file_name | string | 是 | 文件名（含扩展名，如 kline.png） |
+| file_size | uint64 | 是 | 文件大小（字节） |
+| content_type | string | 是 | 图片 MIME 类型：image/png / image/jpeg / image/gif / image/webp |
+| md5 | string | 是 | 文件内容 MD5（32 位十六进制） |
+| sha1 | string | 是 | 文件内容 SHA1（40 位十六进制） |
+
+### 返回参数
+
+| 属性 | 类型 | 说明 |
+| --- | --- | --- |
+| upload_id | string | 上传任务 ID，4 小时内有效 |
+| presigned_url | string | 预签名上传 URL，用 HTTP PUT 直传图片二进制 |
+| expires_in | uint32 | 预签名 URL 有效期（秒），过期后需重新申请 |
+
+### 示例
+
+**请求**
+
+```json
+{
+  "file_name": "kline.png",
+  "file_size": 40156,
+  "content_type": "image/png",
+  "md5": "e10adc3949ba59abbe56e057f20f883e",
+  "sha1": "d5c5d9b5b3d5d9e0a1b2c3d4e5f60718293a4b5c"
+}
+```
+
+**响应**
+
+```json
+{
+  "upload_id": "upload_1792051409302628435_772218",
+  "presigned_url": "https://xxx.cos.ap-guangzhou.myqcloud.com/robot_upload/...",
+  "expires_in": 3600
+}
+```
+
+**上传图片**
+
+使用返回的 `presigned_url`，以 HTTP PUT 直传图片二进制。请求头中的 `Content-Type` 必须与 prepare 时声明的 `content_type` 完全一致，否则 COS 会拒绝（403）。COS 返回响应头中的 `ETag` 即文件 MD5（去掉引号），供下一步使用：
+
+```shell
+curl -X PUT --data-binary @kline.png \
+  -H "Content-Type: image/png" \
+  "https://<presigned_url>"
+```
+
+## 完成图片上传
+
+### 基础信息
+
+| 字段 | 值 |
+| --- | --- |
+| HTTP URL | /v2/media-images/complete |
+| HTTP Method | POST |
+
+### 请求参数
+
+| 属性 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| upload_id | string | 是 | prepare 返回的上传任务 ID |
+| md5 | string | 是 | 上传返回的 ETag（文件 MD5，32 位十六进制）。服务端会与 COS 对象实际 ETag 比对，不一致返回 40035003 |
+
+### 返回参数
+
+| 属性 | 类型 | 说明 |
+| --- | --- | --- |
+| image_id | string | 图片 ID，用于查询与删除 |
+| url | string | Markdown 引用链接：`qqbot-media://image/v1/<token>` |
+| ttl | uint32 | 滑动有效期窗口（秒）。每次发送消息引用该图片后自动顺延；90 天（7776000 秒）内未被引用则失效 |
+| preview_url | string | 临时预览链接（外网 COS 预签名，短时效），仅供预览与发送前自查，请勿持久化存储 |
+
+### 示例
+
+**请求**
+
+```json
+{
+  "upload_id": "upload_1792051409302628435_772218",
+  "md5": "e10adc3949ba59abbe56e057f20f883e"
+}
+```
+
+**响应**
+
+```json
+{
+  "image_id": "102083127_3f9a1c4b7d2e8065",
+  "url": "qqbot-media://image/v1/6awbXUyjS27ckbHEMVNHr_ot0jW19fq...",
+  "ttl": 7776000,
+  "preview_url": "https://xxx.cos.ap-guangzhou.myqcloud.com/robot_upload/...?..."
+}
+```
+
+**在 Markdown 消息中引用**（与公网图片语法一致，宽高可选）：
+
+```json
+{
+  "msg_type": 2,
+  "markdown": {
+    "content": "![分时K线 #800px #400px](qqbot-media://image/v1/6awbXUyjS27ckbHEMVNHr_ot0jW19fq...)"
+  }
+}
+```
+
+## 查询有效图片
+
+查询当前机器人的有效图片列表，按上传时间倒序。首页不传 `cursor`，翻页使用上一页返回的 `next_cursor`，为空表示已到末页。
+
+### 基础信息
+
+| 字段 | 值 |
+| --- | --- |
+| HTTP URL | /v2/media-images?cursor={next_cursor} |
+| HTTP Method | GET |
+
+### 返回参数
+
+| 属性 | 类型 | 说明 |
+| --- | --- | --- |
+| images | Array | 图片列表 |
+| images[].image_id | string | 图片 ID |
+| images[].url | string | Markdown 引用链接 |
+| images[].file_name | string | 上传时的文件名 |
+| images[].preview_url | string | 临时预览链接（外网 COS 预签名，短时效），请勿持久化存储 |
+| images[].created_at | int64 | 上传时间（Unix 秒） |
+| images[].expires_at | int64 | 过期时间（Unix 秒），每次被引用后自动顺延 |
+| next_cursor | string | 下一页游标，为空表示末页 |
+| total | uint64 | 当前有效图片总数（与数量上限同一口径） |
+
+### 响应示例
+
+```json
+{
+  "images": [
+    {
+      "image_id": "102083127_3f9a1c4b7d2e8065",
+      "url": "qqbot-media://image/v1/6awbXUyjS27ckbHEMVNHr_ot0jW19fq...",
+      "file_name": "kline.png",
+      "preview_url": "https://xxx.cos.ap-guangzhou.myqcloud.com/robot_upload/...?...",
+      "created_at": 1792051409,
+      "expires_at": 1792656210
+    }
+  ],
+  "next_cursor": "",
+  "total": 1
+}
+```
+
+## 删除图片
+
+删除指定图片，释放数量配额。删除后：
+
+- 图片从查询列表消失，`total` 相应减少
+- 引用链接立即失效，不能再被新消息引用
+- 已发送消息不受影响（发送时平台已转存图片副本）
+
+删除不存在的 `image_id` 返回 `40035008`。
+
+### 基础信息
+
+| 字段 | 值 |
+| --- | --- |
+| HTTP URL | /v2/media-images/{image_id}/delete |
+| HTTP Method | DELETE |
+
+### 请求示例
+
+```shell
+curl -X DELETE "https://api.bot.qq.com/v2/media-images/102083127_3f9a1c4b7d2e8065/delete" \
+  -H "Authorization: QQBot <access_token>"
+```
+
+响应：空 JSON 对象。
+
+### 错误码
+
+| 错误码 | 说明 |
+| --- | --- |
+| 40035001 | 图片格式不支持（扩展名与 Content-Type 需为 png/jpeg/gif/webp 且一致） |
+| 40035002 | 图片超过大小上限（默认 10MB） |
+| 40035003 | 上传任务不存在、已过期（超过 4 小时）或不属于当前机器人 |
+| 40035006 | 服务端内部错误（COS 处理、链接生成等失败），可稍后重试 |
+| 40035007 | 图片数量超过上限（100 张），删除部分图片后重试 |
+| 40035008 | 图片不存在或已被删除 |
+| 40035009 | 图片已过期或已被删除，引用链接不再可用 |
+| 40035010 | 引用链接无效，或不属于当前机器人 |
+
+## 注意事项
+
+- **引用链接不要篡改**：`qqbot-media://` 链接与机器人绑定，其他机器人无法引用（会返回 40035010）。
+- **时效**：图片采用滑动过期，每次消息成功引用后有效期顺延至 90 天；连续 90 天未被引用则链接失效（40035009）。可提前用查询接口的 `expires_at` 确认剩余有效期。
+- **与公网图片并存**：同一 Markdown 中 `qqbot-media://` 引用与普通公网图片 URL 可以混用。
+- **数量管理**：单机器人默认上限 100 张，超限时 prepare/complete 返回 40035007；建议定期删除不再使用的图片。
+- **内容校验**：服务端只校验文件名扩展名与 `content_type` 是否匹配，不校验文件实际内容。若上传内容并非声明的图片格式，complete 可能成功，但在发送消息时会因格式检查失败。请确保上传的确实是合法图片。
+- **sha1 用途**：prepare 需要提供文件 SHA1 用于上传任务登记与幂等识别，服务端在 complete 阶段以 md5 与 COS 对象实际 ETag 比对为准。
+
+> 通用鉴权、请求头、基础 URL 等说明参见 [接口使用说明](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/interface-framework/api-use.html)。
+
+> 📖 原文链接：<https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/material-management.html>
 
 ---
 
@@ -3433,6 +3772,10 @@ _斜体_
 ```text
 ![text #208px #320px](https://resource5-1255303497.cos.ap-guangzhou.myqcloud.com/abcmouse_word_watch/markdown/building.png)
 ```
+
+### 图片上传
+
+若图片没有可公网访问的 URL，可以先将图片上传到平台，获取 `qqbot-media://` 引用后在 Markdown 中直接引用，无需依赖网络资源，详见 [素材管理](#素材管理)（消息类型 > 素材管理）。
 
 ### 有序列表
 
@@ -3700,10 +4043,13 @@ POST /v2/users/{user_openid}/messages
 - 3=语音(silk): 软限制 20MB, 硬限制 200MB
 - 4=文件: 软限制 200MB, 硬限制 200MB 超过软限制会降级为文件类型上传，超过硬限制会报错。
 
-支持两种上传方式：
+支持三种上传方式，按实际文件大小和资源来源选择：
 
-1. URL 上传：传入 url，平台下载转存
-2. 分片上传合并：先通过 upload_prepare + upload_part_finish 完成分片上传，再携带 upload_id 调用本接口完成合并
+| 方式 | 说明 | 限制 / 注意 |
+| --- | --- | --- |
+| URL 上传 | 传入 url，由平台下载并转存 | 服务端下载资源可能因网络等原因失败 |
+| 分片上传合并 | 先通过 upload_prepare + upload_part_finish 完成分片上传，再携带 upload_id 调用本接口完成合并 | 推荐使用 |
+| 直接上传二进制数据 | 直接传文件二进制内容 | 数据大小不能超过 5M，超过建议使用分片上传 |
 
 推荐使用分片上传，流程如下：
 
@@ -3711,6 +4057,11 @@ POST /v2/users/{user_openid}/messages
 2. 按 block_size 将文件分片，逐片 HTTP PUT 到对应的预签名 URL
 3. 每片 PUT 成功后调用 upload_part_finish 通知服务端该分片完成
 4. 全部分片完成后，携带 upload_id 调用本接口完成合并，返回 file_info
+
+注意事项：
+
+- URL 上传存在服务端下载失败的可能，若遇到下载失败，可先将资源下载到本地，再通过直接上传二进制数据的方式上传。
+- 二进制直传有 5M 大小上限，文件较大时请改用分片上传。
 
 ## 请求
 
@@ -3735,8 +4086,9 @@ POST /v2/users/{user_openid}/messages
 | file_type | integer | 否 | 媒体类型。1=图片, 2=视频, 3=语音, 4=文件 图片支持 png/jpg，视频支持 mp4，语音支持 silk |
 | url | string | 否 | 媒体资源的 URL，需以 http 开头，平台会下载并转存 分片上传合并时可为空 |
 | srv_send_msg | boolean | 否 | true=直接发送消息并占用主动消息频次，返回中包含消息 ID false=仅返回 file_info，用于后续发送消息接口的 media 字段 |
-| file_name | string | 否 | 文件名（可选） |
 | upload_id | string | 否 | 分片上传任务 ID。来自 UploadPrepare 响应的 upload_id， 传入后走分片上传合并路径，url 可为空 |
+| file_name | string | 否 | 文件名（分片上传或者二进制上传时必填） |
+| file_data | string | 否 | 直接上传二进制数据。直接上传二进制有大小限制，需要在 5M 以内，如果超过则需要使用 URL 上传或者分片上传 |
 
 ### 请求示例
 
@@ -3760,6 +4112,17 @@ POST /v2/users/A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4/files
   "srv_send_msg": false,
   "file_name": "video.mp4",
   "upload_id": "upload_a1b2c3d4e5f6"
+}
+```
+
+**二进制上传**
+
+```text
+POST /v2/users/A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4/files
+{
+  "file_type": 1,
+  "file_name": "video.mp4",
+  "file_data": "xxxx图片的二进制数据"
 }
 ```
 
@@ -4017,10 +4380,13 @@ srv_send_msg=true 时直接发送消息并占用主动消息频次；false 时�
 - 3=语音(silk): 软限制 20MB, 硬限制 200MB
 - 4=文件: 软限制 200MB, 硬限制 200MB 超过软限制会降级为文件类型上传，超过硬限制会报错。
 
-支持两种上传方式：
+支持三种上传方式，按实际文件大小和资源来源选择：
 
-1. URL 上传：传入 url，平台下载转存
-2. 分片上传合并：先通过 upload_prepare + upload_part_finish 完成分片上传，再携带 upload_id 调用本接口完成合并
+| 方式 | 说明 | 限制 / 注意 |
+| --- | --- | --- |
+| URL 上传 | 传入 url，由平台下载并转存 | 服务端下载资源可能因网络等原因失败 |
+| 分片上传合并 | 先通过 upload_prepare + upload_part_finish 完成分片上传，再携带 upload_id 调用本接口完成合并 | 推荐使用 |
+| 直接上传二进制数据 | 直接传文件二进制内容 | 数据大小不能超过 5M，超过建议使用分片上传 |
 
 推荐使用分片上传，流程如下：
 
@@ -4028,6 +4394,11 @@ srv_send_msg=true 时直接发送消息并占用主动消息频次；false 时�
 2. 按 block_size 将文件分片，逐片 HTTP PUT 到对应的预签名 URL
 3. 每片 PUT 成功后调用 upload_part_finish 通知服务端该分片完成
 4. 全部分片完成后，携带 upload_id 调用本接口完成合并，返回 file_info
+
+注意事项：
+
+- URL 上传存在服务端下载失败的可能，若遇到下载失败，可先将资源下载到本地，再通过直接上传二进制数据的方式上传。
+- 二进制直传有 5M 大小上限，文件较大时请改用分片上传。
 
 ## 请求
 
@@ -4049,11 +4420,12 @@ srv_send_msg=true 时直接发送消息并占用主动消息频次；false 时�
 
 | 名称 | 类型 | 必填 | 描述 |
 | --- | --- | --- | --- |
-| file_type | integer | 否 | 媒体类型。1=图片, 2=视频, 3=语音, 4=文件 图片支持 png/jpg，视频支持 mp4，语音支持 silk |
+| file_type | integer | 否 | 媒体类型。1=图片, 2=视频, 3=语音, 4=文件 图片支持 png/jpg，视频支持 mp4，语音支持 silk,mp3,wav |
 | url | string | 否 | 媒体资源的 URL，需以 http 开头，平台会下载并转存 分片上传合并时可为空 |
 | srv_send_msg | boolean | 否 | true=直接发送消息并占用主动消息频次，返回中包含消息 ID false=仅返回 file_info，用于后续发送消息接口的 media 字段 |
-| file_name | string | 否 | 文件名（可选） |
 | upload_id | string | 否 | 分片上传任务 ID。来自 UploadPrepare 响应的 upload_id， 传入后走分片上传合并路径，url 可为空 |
+| file_name | string | 否 | 文件名（分片上传或者二进制上传时必填） |
+| file_data | string | 否 | 直接上传二进制数据。直接上传二进制有大小限制，需要在 5M 以内，如果超过则需要使用 URL 上传或者分片上传 |
 
 ### 请求示例
 
@@ -4077,6 +4449,17 @@ POST /v2/groups/B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5/files
   "srv_send_msg": false,
   "file_name": "video.mp4",
   "upload_id": "upload_a1b2c3d4e5f6"
+}
+```
+
+**二进制上传**
+
+```text
+POST /v2/groups/B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5/files
+{
+  "file_type": 1,
+  "file_name": "video.mp4",
+  "file_data": "xxxx图片的二进制数据"
 }
 ```
 
@@ -4610,22 +4993,26 @@ PUT /interactions/a1b2c3d4-e5f6-7890-abcd-ef1234567890
 
 ## 使用 @ 能力
 
-> **说明**
-> 群聊&文字子频道，支持含有文本文字的消息类型，如：文本消息、图文消息、markdown 消息。
+嵌入文本使用格式：
 
-1. @某人｜群聊、文字子频道可用
+- @用户：`<qqbot-at-user id="" />`
+- @全部成员：`<qqbot-at-everyone />`
 
-嵌入文本使用格式：`<qqbot-at-user id="" />`
-协议：`<@userid>`即将弃用，请使用上述最新格式。
+> 协议：`<@userid>`、`@everyone` 即将弃用，请使用上述最新格式。
 
-客户端展示为： @用户 标签
+### 群聊
 
-1. @全部成员｜仅在文字子频道可用
+| 能力 | 嵌入文本使用格式 | 客户端展示 | 支持的消息类型 | 使用条件与限制 |
+| --- | --- | --- | --- | --- |
+| @用户 | `<qqbot-at-user id="" />` | @用户 标签 | markdown 消息 | id 填被 @ 群成员的 member_openid |
+| @全部成员 | `<qqbot-at-everyone />` | @全部成员 标签 | 文本消息、markdown 消息 | 机器人需为该群管理员，且每个群每天仅可发送 1 次（自然日） |
 
-嵌入文本使用格式：`<qqbot-at-everyone />`
-协议：`@everyone`即将弃用，请使用上述最新格式。
+### 文字子频道
 
-客户端展示为： @全部成员 标签，需要机器人拥有发送 @全部成员 消息的权限，
+| 能力 | 嵌入文本使用格式 | 客户端展示 | 支持的消息类型 | 使用条件与限制 |
+| --- | --- | --- | --- | --- |
+| @用户 | `<qqbot-at-user id="" />` | @用户 标签 | 文本消息、图文消息、markdown 消息 | id 填被 @ 用户的 user_openid |
+| @全部成员 | `<qqbot-at-everyone />` | @全部成员 标签 | 文本消息、图文消息、markdown 消息 | 机器人需拥有发送 @全部成员 消息的权限 |
 
 ## 指令操作
 
@@ -4831,6 +5218,75 @@ GET /users/@me/guilds?limit=20
 ```
 
 > 📖 原文链接：<https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/users_me_guilds.get.html>
+
+---
+
+# 获取用户基本信息
+
+获取指定 openid 的用户信息。
+
+## 请求
+
+### 基础信息
+
+| 字段 | 值 |
+| --- | --- |
+| HTTP URL | /v2/users/{user_openid}/info |
+| HTTP Method | GET |
+| 接口频率限制 | 10 QPS |
+
+## 路径参数
+
+| 名称 | 类型 | 必填 | 描述 |
+| --- | --- | --- | --- |
+| user_openid | string | 是 | 用户 OpenID |
+
+### 请求示例
+
+```text
+GET /v2/users/CADF012424CB537DDBC9950A90732538/info
+```
+
+## 响应
+
+### 响应体
+
+| 名称 | 类型 | 描述 |
+| --- | --- | --- |
+| union_openid | string | 跨应用关联用户 openid，当绑定了 3 方应用时有效 |
+| username | string | 用户名 |
+| avatar | string | 用户头像原图 |
+| allow_proactive_msg | boolean | 是否接收主动推送。true: 接受主动推送 |
+
+### 响应示例
+
+**用户没有开启主动消息返回**
+
+```json
+{
+  "username": "笑😊心❤️",
+  "allow_proactive_msg": false,
+  "avatar": "https://thirdqq.qlogo.cn/bqqthird?key=AwviarjcoNVXmyUAEwW0xtGErhFibuWOzWYdUST20wEvz18MYo293c78BvRFt2s5Is&kti=avZwqQAAAAI&s=640"
+}
+```
+
+**用户开启了主动消息返回**
+
+```json
+{
+  "username": "笑😊心❤️",
+  "allow_proactive_msg": true,
+  "avatar": "https://thirdqq.qlogo.cn/bqqthird?key=AwviarjcoNVXmyUAEwW0xtGErhFibuWOzWYdUST20wEvz18MYo293c78BvRFt2s5Is&kti=avZwqQAAAAI&s=640"
+}
+```
+
+### 错误码
+
+| 错误码 | 描述 | 排查建议 |
+| --- | --- | --- |
+| 40184001 | 无好友关系 | 用户与机器人无好友关系，无法查询/发送消息 |
+
+> 📖 原文链接：<https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_users_user_openid_info.get.html>
 
 ---
 
@@ -5887,6 +6343,7 @@ GET /v2/groups/3E5D8A1F7B2C9E4D6A0F1B3C5D7E9F2A/info
 | group_class_text | string | 群分类 |
 | group_tags | []string | 群标签列表 |
 | group_member_num | integer | 群成员人数 |
+| union_group_openid | string | 跨应用关联群 openid，当绑定了 3 方应用时有效 |
 
 ## 响应示例
 
@@ -6894,9 +7351,7 @@ GET /v2/groups/3E5D8A1F7B2C9E4D6A0F1B3C5D7E9F2A/members/7A3B9C1D5E2F4A6B8C0D1E3F
 
 # 群成员批量移除
 
-批量移除群成员，单次最多 20 个，可选择同时加入黑名单。
-
-该能力正在内邀接入中，敬请期待
+批量移除群成员，单次最多 20 个。
 
 ## 请求
 
@@ -6919,7 +7374,6 @@ GET /v2/groups/3E5D8A1F7B2C9E4D6A0F1B3C5D7E9F2A/members/7A3B9C1D5E2F4A6B8C0D1E3F
 | 名称 | 类型 | 必填 | 描述 |
 | --- | --- | --- | --- |
 | member_openids | []string | 是 | 需要移除的成员 member_openid 列表，单次最多 20 个 |
-| add_to_member_blacklist | boolean | 否 | 是否同时加入群黑名单，默认 false |
 
 ### 请求示例
 
@@ -6939,14 +7393,12 @@ POST /v2/groups/3E5D8A1F7B2C9E4D6A0F1B3C5D7E9F2A/batch_remove_members
 | 名称 | 类型 | 描述 |
 | --- | --- | --- |
 | remove_members_result | string | 成功时返回 success |
-| add_to_member_blacklist_fail_openids | []string | 拉黑失败的 openid |
 
 ## 响应示例
 
 ```json
 {
-    "remove_members_result": "success",
-    "add_to_member_blacklist_fail_openids": []
+    "remove_members_result": "success"
 }
 ```
 
@@ -6954,7 +7406,8 @@ POST /v2/groups/3E5D8A1F7B2C9E4D6A0F1B3C5D7E9F2A/batch_remove_members
 
 | 错误码 | 描述 | 排查建议 |
 | --- | --- | --- |
-| 11253 | 应用无接口访问权限 | 该接口仅白名单机器人可用，请联系平台运营申请权限 |
+| 40103011 | 操作失败，机器人已经关闭操作权限 | 需要到 WEB 管理端给机器人打开"移除群成员"开关 |
+| 40103012 | 操作失败，群主已经关闭操作权限 | 需要群主给机器人打开"移除群成员"权限开关 |
 
 > 📖 原文链接：<https://bot.q.qq.com/wiki/develop/api-v2/autogen/api/v2_groups_group_openid_batch_remove_members.post.html>
 
@@ -7146,6 +7599,7 @@ POST /v2/groups/3E5D8A1F7B2C9E4D6A0F1B3C5D7E9F2A/member_blacklist
 | timestamp | integer | 加入时间戳（Unix 秒） |
 | group_openid | string | 群 OpenID |
 | op_member_openid | string | 操作添加机器人进群的群成员 OpenID |
+| union_group_openid | string | 跨应用关联群 openid，当绑定了 3 方应用时有效 |
 
 ### 事件示例
 
@@ -7181,6 +7635,7 @@ POST /v2/groups/3E5D8A1F7B2C9E4D6A0F1B3C5D7E9F2A/member_blacklist
 | timestamp | integer | 移除时间戳（Unix 秒） |
 | group_openid | string | 群 OpenID |
 | op_member_openid | string | 操作移除机器人退群的群成员 OpenID |
+| union_group_openid | string | 跨应用关联群 openid，当绑定了 3 方应用时有效 |
 
 ### 事件示例
 
@@ -7286,7 +7741,7 @@ POST /v2/groups/3E5D8A1F7B2C9E4D6A0F1B3C5D7E9F2A/member_blacklist
 | timestamp | integer | 事件时间戳（Unix 秒） |
 | group_openid | string | 群 OpenID |
 | member_openid | string | 新加入成员的 OpenID |
-| user_openid | string | 新成员的用户 OpenID（跨应用统一标识，可能为空） |
+| union_group_openid | string | 跨应用关联群 openid，当绑定了 3 方应用时有效 |
 
 ### 事件示例
 
@@ -7296,8 +7751,7 @@ POST /v2/groups/3E5D8A1F7B2C9E4D6A0F1B3C5D7E9F2A/member_blacklist
 {
   "timestamp": 1784276757,
   "group_openid": "B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5",
-  "member_openid": "C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6",
-  "user_openid": "C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6"
+  "member_openid": "C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6"
 }
 ```
 
@@ -7324,6 +7778,7 @@ POST /v2/groups/3E5D8A1F7B2C9E4D6A0F1B3C5D7E9F2A/member_blacklist
 | group_openid | string | 群 OpenID |
 | member_openid | string | 退出成员的 OpenID |
 | user_openid | string | 退出成员的用户 OpenID（可能为空） |
+| union_group_openid | string | 跨应用关联群 openid，当绑定了 3 方应用时有效 |
 
 ### 事件示例
 
@@ -10876,6 +11331,44 @@ res 得到的是加密之后的数据，需要开发者解密，解密方案参�
 ---
 
 # 变更记录
+
+## 20261117
+
+### 新增
+
+- **群消息私聊回复**：群消息的 `msg_id` 可用于发送单聊消息接口（`POST /v2/users/{user_openid}/messages`），私聊回复该群消息的发送者，要求该用户与机器人为好友关系。有效期与回复次数按群消息规则计算，且与群内回复共用次数上限。
+- **群消息被动回复次数**：机器人开发者（机器人账号的管理员）为群主或管理员时，该群每条消息的被动回复次数上限由 5 次提升至 50 次（群内回复与私聊回复均适用）。
+
+### 优化
+
+- **群消息被动回复有效期**：由 5 分钟延长至 60 分钟（群内回复与私聊回复均适用）。
+
+## 20261116
+
+### 新增
+
+- **获取用户基本信息（`GET /v2/users/{user_openid}/info`）**：新增获取用户基本信息接口。
+- **单聊消息**：下发事件中增加消息发送者的昵称、头像。
+- **群聊消息**：下发事件中增加 `member_nickname`（群内昵称）字段及头像。
+- **群统一标识**：获取群基本信息接口，以及机器人进群、退群、群成员增减、群消息等事件新增 `union_group_openid` 字段，支持跨应用关联群 openid（当绑定了 3 方应用时有效）。
+
+## 20261028
+
+### 新增
+
+- **群聊 / 单聊消息**：新增**图文卡片消息**，支持在群聊和单聊场景下发送图文卡片（`msg_type=8`）。
+
+## 20261026
+
+### 新增
+
+- **群聊 @全部成员**：群聊场景文本消息、markdown 消息支持使用 `<qqbot-at-everyone />` @全部成员，机器人需为该群管理员，且每个群每天仅可发送 1 次。
+
+## 20261021
+
+### 新增
+
+- 新增**素材管理**：支持将图片上传至平台，获取 `qqbot-media://` 引用后在 Markdown 消息中使用。
 
 ## 20260916
 
